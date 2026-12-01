@@ -89,6 +89,10 @@ var DefaultIgnores = []string{"node_modules", ".git", "build", "dist", "target",
 type Mind struct {
 	opts Options
 	dir  string
+	// dupMu guards dupCache: duplicateSets' hashes by path, reused while a
+	// file's identity, size and mtime are unchanged (m_verify.go).
+	dupMu    sync.Mutex
+	dupCache map[string]dupHash
 	// legacyDropped: loadSettings dropped folders an earlier version watched by
 	// default (Options.PickedOnly); Start forgets what was read from them.
 	legacyDropped bool

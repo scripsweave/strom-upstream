@@ -210,7 +210,12 @@
   }
   root.stromPilot = { hands: hands, status: status, toggle: toggle, isOn: function () { return on; }, trace: function () { return trace.slice(); } };
   // the menu item View > Pilot (Experimental) arrives as a command
-  var wrap = setInterval(function () {
+  // the menu command hooks into window.stromNative.run, which exists only in
+  // Strom.app (native.js, loaded later): wait for it there, at most 10 s
+  var shell = root.webkit && root.webkit.messageHandlers && root.webkit.messageHandlers.strom;
+  var tries = 0;
+  var wrap = shell && setInterval(function () {
+    if (++tries > 50) { clearInterval(wrap); return; }
     var n = root.stromNative; if (!n || !n.run || n.run._pilot) return;
     var run0 = n.run; n.run = function (id, arg, viaKey) { if (id === 'toggle-pilot') { toggle(); return 'ok'; } return run0.call(n, id, arg, viaKey); }; n.run._pilot = true; ['_diag', '_tree'].forEach(function (k) { if (run0[k]) n.run[k] = true; }); clearInterval(wrap);
   }, 200);

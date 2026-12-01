@@ -218,13 +218,18 @@ func (m *Mind) retrieve(ctx context.Context, question string, sc ChatScope, k in
 	// is skipped ("private folder") and a link carries its target's level
 	keep0 := keep
 	realMemo := map[string]bool{}
+	// keep runs under the passage lock (BM25 below): the aliases take that
+	// lock too, so they are read once here. A second read lock while a
+	// writer waits would deadlock (sync.RWMutex).
+	aliasList := m.pathAliases()
+	aliases := func() [][2]string { return aliasList }
 	keep = func(p string) bool {
 		if !keep0(p) {
 			return false
 		}
 		ok, seen := realMemo[p]
 		if !seen {
-			ai, _, linked := m.allowedReal(p)
+			ai, _, linked := m.allowedRealWith(p, aliases)
 			ok = ai
 			if !ai && linked {
 				res.Skipped.Off++

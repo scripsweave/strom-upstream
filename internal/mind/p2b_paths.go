@@ -96,12 +96,18 @@ func (m *Mind) realPathWith(p string, aliases func() [][2]string) string {
 // allowedReal is Models.Allowed on the link path AND on the real path; the
 // stricter level wins. linked tells that the real path differs.
 func (m *Mind) allowedReal(p string) (ai, cloud, linked bool) {
+	return m.allowedRealWith(p, nil)
+}
+
+// allowedRealWith is allowedReal with the aliases computed by the caller,
+// for callers that hold the passage lock (see realPathWith).
+func (m *Mind) allowedRealWith(p string, aliases func() [][2]string) (ai, cloud, linked bool) {
 	models := m.getModels()
 	ai, cloud = models.Allowed(p)
 	if !ai {
 		return false, false, false
 	}
-	r := m.realPathOf(p)
+	r := m.realPathWith(p, aliases)
 	if r == filepath.Clean(p) {
 		return ai, cloud, false
 	}

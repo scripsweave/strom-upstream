@@ -32,9 +32,14 @@
     } catch (e) { s.toast('Could not export diagnostics: ' + (e && e.message || e), 'error'); }
   }
   window.stromDiag = { export: exportNow, messages: function () { return seen.slice(); } };
-  var wrap = setInterval(function () {
+  // the menu command hooks into window.stromNative.run, which exists only in
+  // Strom.app (native.js, loaded later): wait for it there, at most 10 s
+  var shell = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.strom;
+  var tries = 0;
+  var wrap = shell && setInterval(function () {
+    if (++tries > 50) { clearInterval(wrap); return; }
     var n = window.stromNative; if (!n || !n.run || n.run._diag) return;
     var run0 = n.run; n.run = function (id, arg, viaKey) { if (id === 'export-diagnostics') { exportNow(); return 'ok'; } return run0.call(n, id, arg, viaKey); };
-    n.run._diag = true; if (run0._pilot) n.run._pilot = true; clearInterval(wrap);
+    n.run._diag = true; ['_pilot', '_tree'].forEach(function (k) { if (run0[k]) n.run[k] = true; }); clearInterval(wrap);
   }, 200);
 })();

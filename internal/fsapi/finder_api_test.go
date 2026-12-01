@@ -118,11 +118,38 @@ func TestFinderPoller(t *testing.T) {
 	ch := f.api.eventHub().subscribe()
 	defer f.api.eventHub().unsubscribe(ch)
 	sfl := filepath.Join(f.api.opts.ConfigDir, "finder", "FavoriteItems.sfl3")
-	future := time.Now().Add(time.Hour)
-	if err := os.Chtimes(sfl, future, future); err != nil {
-		t.Fatal(err)
+	touch := func(d time.Duration) {
+		t.Helper()
+		at := time.Now().Add(d)
+		if err := os.Chtimes(sfl, at, at); err != nil {
+			t.Fatal(err)
+		}
 	}
+	// no page watches (every window hidden): the poller waits
+	touch(time.Hour)
+	expectNoEvent(t, ch, "finder", 300*time.Millisecond)
+	// a page watches again: the change is reported
+	f.api.watchHub().setPage("p", []string{f.root}, time.Now())
 	waitEvent(t, ch, "finder", 2*time.Second)
+	touch(2 * time.Hour)
+	waitEvent(t, ch, "finder", 2*time.Second)
+}
+
+func expectNoEvent(t *testing.T, ch chan []byte, typ string, d time.Duration) {
+	t.Helper()
+	deadline := time.After(d)
+	for {
+		select {
+		case data := <-ch:
+			var ev map[string]any
+			json.Unmarshal(data, &ev)
+			if ev["type"] == typ {
+				t.Fatalf("unexpected %s event: %s", typ, data)
+			}
+		case <-deadline:
+			return
+		}
+	}
 }
 
 type tagsResp struct {

@@ -265,7 +265,7 @@
   }
 
   // ------------------------------------------------------------------ state
-  let watchApi = true, watchSig = null, watchAt = 0, watchTimer = 0;   // POST /api/watch state (§15.2)
+  let watchApi = true, watchSig = null, watchAt = 0, watchTimer = 0, watchReleased = false;   // POST /api/watch state (§15.2)
   let contentSearchError = '';   // set after a 501 for content=1 (no Spotlight)
   let searchScope = 'names';   // 'names' | 'contents' (§15.4); restored from localStorage below
   let pbCount = null;        // NSPasteboard changeCount right after Strom last wrote (or claimed) it (§15.1)
@@ -1937,6 +1937,7 @@
   window.addEventListener('blur', navPointerUp);
 
   function buildNav() {
+    emit('quick');   // pins may have changed (native.js: Dock menu)
     if (navBusy()) { deferNav('build'); return; }
     const nav = el.nav;
     nav.textContent = '';
@@ -1996,6 +1997,7 @@
   }
   function quickSection() { return ((S.places && S.places.sections) || []).find((s) => s.id === 'quick'); }
   function renderQuick() {
+    emit('quick');   // pins changed (native.js: Dock menu)
     const body = $('.nav-section-body[data-section="quick"]', el.nav);
     if (!quickSection() || !body) { buildNav(); if (S.cur) syncTree(S.cur); return; }
     body.textContent = '';
@@ -4844,21 +4846,30 @@
   });
   document.addEventListener('mousedown', () => document.body.classList.remove('kbd'), true);
 
-  // refresh silently when the window regains focus (external changes)
+  // refresh silently when the window regains focus or shows again (external changes)
   let lastFocusRefresh = 0;
-  window.addEventListener('focus', () => {
-    checkPasteboard();
+  function refreshShown() {
     const now = Date.now();
     if (now - lastFocusRefresh < 1500 || S.renaming || !S.cur) return;
     lastFocusRefresh = now;
     for (const p of P) if (p.i === AP || S.dual) refresh({ pane: p.i, silent: true });
     scheduleUndoRefresh(0);
     loadFinder(true);
+  }
+  window.addEventListener('focus', () => {
+    checkPasteboard();
+    refreshShown();
   });
 
   // ------------------------------------------------------------------ heartbeat
+  // Browser only, and only while the tab is visible: it keeps the server's
+  // idle exit away and notices a lost server. Inside Strom.app the server
+  // lives as long as the app (no idle exit) and the event stream notices a
+  // restart, so the app doesn't wake up every 5 s for it.
   let pingFails = 0;
-  setInterval(async () => {
+  const inAppShell = !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.strom);
+  if (!inAppShell) setInterval(async () => {
+    if (document.hidden) return;
     try {
       await apiGet('/api/ping');
       if (quitting) return;
@@ -5792,6 +5803,7 @@
   function addRecent(p) {
     if (!p || isArchivePath(p)) return;
     recent = [p, ...recent.filter((x) => x !== p)].slice(0, 20);
+    emit('recent');   // native.js: Dock menu
     clearTimeout(recentTimer);
     recentTimer = setTimeout(() => store.set('recent', recent), 500);
   }
@@ -5878,6 +5890,7 @@
   }
   async function postWatch(force) {
     if (!watchApi || !TOKEN || quitting || restartShown) return;
+    if (document.hidden) return;   // released while hidden; posted again when the window shows
     const dirs = watchDirs();
     const sig = dirs.join('\n');
     if (!force && sig === watchSig && Date.now() - watchAt < 25000) return;
@@ -5888,8 +5901,25 @@
       else watchSig = null;
     }
   }
-  setInterval(() => { if (!document.hidden || Date.now() - watchAt > 60000) postWatch(true); }, 30000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) postWatch(true); });
+  // While the window is hidden (other app in front with the window covered,
+  // minimized, app hidden, browser tab in the background) the page releases
+  // its folders, so the server stops watching them and every window-only
+  // check pauses; when it shows again it watches again and reloads what it
+  // shows, which also picks up what changed in the meantime.
+  setInterval(() => { if (!document.hidden) postWatch(true); }, 30000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      clearTimeout(watchTimer);
+      if (!watchApi || !TOKEN || quitting || restartShown) return;
+      watchReleased = true; watchSig = null;
+      apiPost('/api/watch', { id: WATCH_ID, dirs: [] }).catch(() => {});
+      return;
+    }
+    postWatch(true);
+    if (!watchReleased) return;
+    watchReleased = false;
+    refreshShown();
+  });
 
   // ---- volumes mounted / ejected (SSE "places"): rebuild the sidebar only if something changed
   let placesTimer = 0;

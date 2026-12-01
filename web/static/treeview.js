@@ -73,7 +73,12 @@
     s.api('GET', '/api/system').then(function (sys) { pilotAllowed = !!(sys && sys.experimental); }).catch(function () { /* the Pilot stays off */ });
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { addButton(); ask(40); }); else { addButton(); ask(40); }
-  var wrap = setInterval(function () {
+  // the menu command hooks into window.stromNative.run, which exists only in
+  // Strom.app (native.js, loaded later): wait for it there, at most 10 s
+  var shell = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.strom;
+  var tries = 0;
+  var wrap = shell && setInterval(function () {
+    if (++tries > 50) { clearInterval(wrap); return; }
     var n = window.stromNative; if (!n || !n.run || n.run._tree) return;
     var run0 = n.run; n.run = function (id, arg, viaKey) { if (id === 'toggle-tree') { window.stromTree.toggle(); return 'ok'; } return run0.call(n, id, arg, viaKey); };
     n.run._tree = true; ['_pilot', '_diag'].forEach(function (k) { if (run0[k]) n.run[k] = true; }); clearInterval(wrap);

@@ -66,9 +66,20 @@ rm -rf "$APP" "$ZIP" "$DIST/Strom.dmg" "$DIST/strom-linux-amd64" "$DIST/SHA256SU
   "$DIST/BUILDINFO" "$DIST/.entitlements.plist" "$DIST/.thin"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
+# The macOS engine is built with cgo when clang is there (on a Mac): it then
+# watches folders with FSEvents instead of polling them every 2 s for edits
+# (DESIGN §15.2). clang links it, so the deployment target is set to the
+# minimum Go itself sets (13.0) instead of this Mac's version.
+ENGINE_CGO=0
+if [[ $IS_MAC -eq 1 ]] && xcrun --find clang >/dev/null 2>&1; then
+  ENGINE_CGO=1
+fi
 build() { # goos goarch output
-  echo "==> building $1/$2 -> ${3#$ROOT/}"
-  CGO_ENABLED=0 GOOS="$1" GOARCH="$2" "$GO" build -trimpath -ldflags "$LDFLAGS" -o "$3" .
+  local cgo=0
+  [[ "$1" == "darwin" ]] && cgo=$ENGINE_CGO
+  echo "==> building $1/$2 -> ${3#$ROOT/}$([[ $cgo -eq 1 ]] && echo ' (cgo: FSEvents)')"
+  CGO_ENABLED=$cgo MACOSX_DEPLOYMENT_TARGET=13.0 GOOS="$1" GOARCH="$2" \
+    "$GO" build -trimpath -ldflags "$LDFLAGS" -o "$3" .
 }
 
 THIN="$DIST/.thin"

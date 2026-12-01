@@ -451,3 +451,45 @@ func TestM_AcceptRechecksTargets(t *testing.T) {
 		}
 	})
 }
+
+// Proposal runs (every 15 min) read only files that are new or changed since
+// the last run; a changed file is read again and drops out of the set.
+func TestM_DuplicateHashesAreRemembered(t *testing.T) {
+	f, keep, c1, c2 := dupFix(t)
+	var hashed []string
+	old := dupHashFile
+	dupHashFile = func(p string, size int64) (string, error) { hashed = append(hashed, p); return old(p, size) }
+	defer func() { dupHashFile = old }()
+
+	sets := f.m.duplicateSets()
+	if len(hashed) != 0 {
+		t.Fatalf("unchanged files hashed again: %v", hashed)
+	}
+	if len(sets) != 1 || len(sets[0]) != 3 {
+		t.Fatalf("sets from remembered hashes: %+v", sets)
+	}
+
+	data, err := os.ReadFile(c1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data[0] ^= 1 // same size, different content
+	if err := os.WriteFile(c1, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().Add(time.Minute)
+	os.Chtimes(c1, later, later)
+	sets = f.m.duplicateSets()
+	if len(hashed) != 1 || hashed[0] != c1 {
+		t.Fatalf("hashed %v, want only the changed %s", hashed, c1)
+	}
+	if len(sets) != 1 || len(sets[0]) != 2 || !(sets[0][0].Path == keep || sets[0][1].Path == keep) {
+		t.Fatalf("sets after the change: %+v", sets)
+	}
+	for _, d := range sets[0] {
+		if d.Path == c1 {
+			t.Fatalf("changed file still a duplicate: %+v", sets)
+		}
+	}
+	_ = c2
+}

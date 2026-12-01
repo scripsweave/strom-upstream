@@ -557,12 +557,7 @@ func (m *Mind) passageLoop() {
 		if !ok {
 			return
 		}
-		for !m.getPolicy().MayRun(prio) {
-			if m.sleep(policyRetry) {
-				return
-			}
-		}
-		if m.stopped() {
+		if m.waitPolicy(prio) || m.stopped() {
 			return
 		}
 		m.indexPassageFile(bg(), p)

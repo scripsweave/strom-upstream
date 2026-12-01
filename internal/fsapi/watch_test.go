@@ -398,3 +398,28 @@ func TestWatchVolumesPlaces(t *testing.T) {
 		t.Errorf("volume unmount events %v", evs)
 	}
 }
+
+// Pages release their folders while their window is hidden; activity tells
+// the window-only pollers (Finder favorites) when to wait.
+func TestWatchActivity(t *testing.T) {
+	w := newWatchTest(t)
+	dir := w.mkdir("d")
+	h := w.api.watchHub()
+	if active, wake := h.activity(); active || wake == nil {
+		t.Fatalf("no page: active=%v", active)
+	}
+	_, wake := h.activity()
+	w.mustWatch("p", 1, dir)
+	select {
+	case <-wake:
+	case <-time.After(time.Second):
+		t.Fatal("wake not closed when a page started watching")
+	}
+	if active, _ := h.activity(); !active {
+		t.Fatal("a page watches: not active")
+	}
+	h.setPage("p", nil, time.Now()) // hidden: released
+	if active, _ := h.activity(); active {
+		t.Fatal("page released: still active")
+	}
+}

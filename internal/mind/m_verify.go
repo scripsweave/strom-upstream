@@ -251,9 +251,23 @@ type dupMember struct {
 	Gone           bool
 }
 
+// dupHashFile hashes a duplicate candidate (tests count the calls).
+var dupHashFile = hashRegular
+
+// dupHash is a remembered SHA-256 of a duplicate candidate, valid while
+// the file has the same identity (dev+inode), size and mtime.
+type dupHash struct {
+	key         string
+	size, mtime int64 // mtime in ns
+	sum         string
+}
+
 // duplicateSets finds files that are byte-identical to another file in the
-// same folder: same size and the same SHA-256, computed now. The first
-// member of a set is the one to keep. Runs without m.mu held during IO.
+// same folder: same size and the same SHA-256. A file is read only when it
+// is new or changed since the last run (dupCache); proposals runs every
+// 15 min would otherwise re-read up to dupMaxFiles / dupHashBudget each
+// time. Applying a proposal hashes the files again (verifyProposal). The
+// first member of a set is the one to keep. Runs without m.mu held during IO.
 func (m *Mind) duplicateSets() [][]dupMember {
 	type cand struct{ id, path, name string }
 	m.mu.RLock()
@@ -273,6 +287,23 @@ func (m *Mind) duplicateSets() [][]dupMember {
 		}
 	}
 	sort.Strings(keys)
+	m.dupMu.Lock()
+	defer m.dupMu.Unlock()
+	old := m.dupCache
+	next := map[string]dupHash{}
+	defer func() {
+		// keep what is still a candidate (also beyond this run's budget)
+		for _, k := range keys {
+			for _, c := range groups[k] {
+				if _, done := next[c.path]; !done {
+					if e, ok := old[c.path]; ok {
+						next[c.path] = e
+					}
+				}
+			}
+		}
+		m.dupCache = next
+	}()
 	var out [][]dupMember
 	files, budget := 0, int64(0)
 	for _, k := range keys {
@@ -285,15 +316,21 @@ func (m *Mind) duplicateSets() [][]dupMember {
 			if err != nil || fi.Size() <= 0 {
 				continue
 			}
-			if files >= dupMaxFiles || budget+fi.Size() > dupHashBudget {
-				break
+			id := fileKey(c.path, fi)
+			sum := ""
+			if e, ok := old[c.path]; ok && e.key == id && e.size == fi.Size() && e.mtime == fi.ModTime().UnixNano() {
+				sum = e.sum
+			} else {
+				if files >= dupMaxFiles || budget+fi.Size() > dupHashBudget {
+					continue // over this run's budget: only remembered hashes from here on
+				}
+				files++
+				budget += fi.Size()
+				if sum, err = dupHashFile(c.path, fi.Size()); err != nil {
+					continue
+				}
 			}
-			files++
-			budget += fi.Size()
-			sum, err := hashRegular(c.path, fi.Size())
-			if err != nil {
-				continue
-			}
+			next[c.path] = dupHash{key: id, size: fi.Size(), mtime: fi.ModTime().UnixNano(), sum: sum}
 			if _, ok := byHash[sum]; !ok {
 				order = append(order, sum)
 			}

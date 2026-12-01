@@ -159,6 +159,25 @@ func (m *Mind) sleep(d time.Duration) bool {
 
 var policyRetry = 5 * time.Second
 
+// policyRetryMax caps the wait between checks while the load policy holds
+// work back (the user is busy, on battery): each check reads the power
+// state (pmset, ioreg), so a long wait backs off to one check a minute.
+const policyRetryMax = 12
+
+// waitPolicy waits until the load policy lets prio run: after policyRetry,
+// then twice as long each time, up to policyRetryMax × policyRetry.
+// Returns true when stopped.
+func (m *Mind) waitPolicy(prio int) bool {
+	wait := policyRetry
+	for !m.getPolicy().MayRun(prio) {
+		if m.sleep(wait) {
+			return true
+		}
+		wait = min(wait*2, policyRetry*policyRetryMax)
+	}
+	return false
+}
+
 func (m *Mind) workerLoop() {
 	defer m.wg.Done()
 	for {
@@ -166,12 +185,7 @@ func (m *Mind) workerLoop() {
 		if !ok {
 			return
 		}
-		for !m.getPolicy().MayRun(prio) {
-			if m.sleep(policyRetry) {
-				return
-			}
-		}
-		if m.stopped() {
+		if m.waitPolicy(prio) || m.stopped() {
 			return
 		}
 		m.processFile(bg(), id)

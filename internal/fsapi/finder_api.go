@@ -88,19 +88,33 @@ func (a *API) finderBroadcast() {
 	a.eventHub().Broadcast(map[string]any{"type": "finder"})
 }
 
+// startFinderPoller checks the favorites every finderPollInterval while a
+// window shows Strom (a page watches folders), and not at all while every
+// window is hidden; it checks once when one shows again.
 func (a *API) startFinderPoller(st *finderState) {
 	st.pollOnce.Do(func() {
 		last := st.svc.FavoritesStamp()
 		interval := finderPollInterval // read here, not in the goroutine
 		go func() {
-			t := time.NewTicker(interval)
+			t := time.NewTimer(interval)
 			defer t.Stop()
-			for range t.C {
+			for {
+				<-t.C
+				if a.closing.Load() {
+					return
+				}
+				if active, wake := a.watchHub().activity(); !active {
+					<-wake
+				}
+				if a.closing.Load() {
+					return
+				}
 				cur := st.svc.FavoritesStamp()
 				if cur != last {
 					last = cur
 					a.finderBroadcast()
 				}
+				t.Reset(interval)
 			}
 		}()
 	})

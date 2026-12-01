@@ -266,7 +266,7 @@
   // "ready" only after the UI finished starting (tabs restored), so paths
   // opened at launch aren't overwritten by the tab restore.
   // Appearance (System / Light / Dark): the window's title bar, menus and Quick Look follow it (NSApp.appearance).
-  // Sent at once when the setting changes, and by the poll below.
+  // Sent at once when the setting changes, and again by syncApp below.
   function sendAppearance() {
     const s = window.strom;
     const v = String((s && s.settings ? s.settings().appearance : '') || 'system');
@@ -282,7 +282,8 @@
   window.addEventListener('strom:look', () => { try { sendLook(); } catch (e) { /* ignore */ } });
 
   // Dock menu items and the global shortcut setting (§16.5): pushed to the app
-  // when they change (cheap poll; the app keeps the last value).
+  // when they change (app.js emits strom:quick / strom:recent / strom:settings;
+  // the app keeps the last value).
   let lastDock = '', lastHotkey = '', lastAppearance = '', lastLook = '';
   function syncApp() {
     const s = window.strom;
@@ -301,9 +302,19 @@
 
   // v1.0: Mind status → Dock badge (open proposals) and an "indexing
   // finished" notification. Stops quietly when the server has no Mind API.
+  // Read when Mind reports progress or proposals (SSE "mind" → strom:mind),
+  // at most every 3 s, and every 30 s only while it is indexing (so the
+  // "finished" notification comes even if no event follows the last step).
   let lastBadge = -1, mindBusy = false, mindBusyPolls = 0, mindOff = false;
+  let mindTimer = 0, mindAt = 0;
+  function syncMindSoon(delay) {
+    clearTimeout(mindTimer);
+    mindTimer = setTimeout(syncMind, Math.max(delay, mindAt + 3000 - Date.now()));
+  }
   async function syncMind() {
     const s = window.strom;
+    clearTimeout(mindTimer);
+    mindAt = Date.now();
     if (!s || !s.api || mindOff) return;
     let st = null;
     try { st = await s.api('GET', '/api/mind/status'); } catch (e) {
@@ -322,13 +333,20 @@
     }
     if (!busy) mindBusyPolls = 0;
     mindBusy = busy;
+    if (busy) syncMindSoon(30000);
   }
 
   Promise.resolve(window.strom && window.strom.whenReady).catch(() => {}).then(() => {
     post({ cmd: 'ready' });
     syncApp();
-    setInterval(syncApp, 2000);
-    setTimeout(syncMind, 3000);
-    setInterval(syncMind, 30000);
+    let appTimer = 0;
+    const syncAppSoon = () => { clearTimeout(appTimer); appTimer = setTimeout(syncApp, 200); };
+    for (const name of ['strom:quick', 'strom:recent', 'strom:settings']) window.addEventListener(name, syncAppSoon);
+    window.addEventListener('blur', syncApp);   // up to date before the Dock menu is used
+    document.addEventListener('strom:mind', (e) => {
+      const what = e.detail && e.detail.what;
+      if (what === 'progress' || what === 'proposals') syncMindSoon(0);
+    });
+    syncMindSoon(3000);
   });
 })();

@@ -12,6 +12,24 @@ commit count of the release. Details: [docs/DESIGN.md](docs/DESIGN.md).
   is a folder or a file. Choosing Date modified starts with **Newest First**;
   the menu says Newest First / Oldest First instead of Ascending / Descending
   for dates. Items changed at the same moment are ordered by name.
+* **Strom does much less while you're not using it.**
+  * Strom Mind's duplicate check (every 15 minutes) no longer reads up to
+    3,000 files (2 GB) again each time: it remembers each file's checksum
+    and reads only new or changed files.
+  * While Mind waits for you to be idle or for power, it checks less and
+    less often (up to once a minute) instead of every 5 seconds; each check
+    started `pmset` and `ioreg`.
+  * Folders are watched with FSEvents instead of being re-read every
+    2 seconds to catch files that are edited in place.
+  * A hidden, minimized or covered window stops watching its folders, and
+    the Finder favorites check pauses; Strom refreshes what it shows when the
+    window comes back.
+  * The app no longer pings its server every 5 seconds or checks the Dock
+    menu every 2 seconds and Mind every 30 seconds: they update when
+    something changes. In a browser, three menu hooks no longer poll
+    forever.
+* **Fixed:** a search could hang the Mind's passage index (a second read
+  lock while the indexer waited to write).
 
 ## 1.1.4 — Tree and Net in the white look, tests in the build
 

@@ -69,6 +69,10 @@ const (
 	watchPlacesKey   = "\x00places"
 	// watchMaxInternalDirs caps the folders of all internal subscriptions.
 	watchMaxInternalDirs = 128
+	// watchIdleSweepFactor: while no page watches (hidden windows) the sweep
+	// runs this many times less often (1 min); it then only retries
+	// internal folders that were missing.
+	watchIdleSweepFactor = 12
 )
 
 // watchBackend watches a set of folders and reports changed folders through
@@ -104,6 +108,8 @@ type watchHub struct {
 	timers   map[string]*time.Timer
 	volumes  string // watched volumes root ("" = off)
 	closed   bool
+	// activeCh is closed when a page starts watching again (see activity).
+	activeCh chan struct{}
 
 	backend watchBackend
 	stop    chan struct{}
@@ -237,6 +243,10 @@ func (h *watchHub) recomputeLocked(now time.Time) []string {
 		}
 	}
 	h.union = union
+	if len(h.pages) > 0 && h.activeCh != nil {
+		close(h.activeCh)
+		h.activeCh = nil
+	}
 	if h.volumes != "" && !union[h.volumes] {
 		set = append(set, h.volumes)
 	}
@@ -294,29 +304,67 @@ func (h *watchHub) setInternal(id string, dirs []string, fn func(dir string)) in
 	return n
 }
 
+// activity reports whether a page watches folders. Pages release their
+// folders while their window is hidden, so "no page" means nobody looks:
+// pollers that only serve the window wait on the returned channel, which is
+// closed once a page watches again (nil while active).
+func (h *watchHub) activity() (bool, <-chan struct{}) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed || len(h.pages) > 0 {
+		return true, nil
+	}
+	if h.activeCh == nil {
+		h.activeCh = make(chan struct{})
+	}
+	return false, h.activeCh
+}
+
 // sweeper expires pages and re-applies the set periodically (re-adds
-// folders that were deleted and created again, drops vanished ones).
+// folders that were deleted and created again, drops vanished ones): every
+// watchSweepInterval while a page watches, watchIdleSweepFactor times less
+// often otherwise.
 func (h *watchHub) sweeper() {
 	defer close(h.done)
 	sweep, _, _ := watchTunables()
-	t := time.NewTicker(sweep)
+	t := time.NewTimer(sweep)
 	defer t.Stop()
 	for {
+		active, wake := h.activity()
+		if active {
+			wake = nil
+		}
 		select {
 		case <-h.stop:
 			return
 		case <-t.C:
-			h.setMu.Lock()
-			h.mu.Lock()
-			if h.closed {
-				h.mu.Unlock()
-				h.setMu.Unlock()
-				return
+		case <-wake:
+			// a page watches again: back to the short sweep
+			if !t.Stop() {
+				select {
+				case <-t.C:
+				default:
+				}
 			}
-			set := h.recomputeLocked(time.Now())
+			t.Reset(sweep)
+			continue
+		}
+		h.setMu.Lock()
+		h.mu.Lock()
+		if h.closed {
 			h.mu.Unlock()
-			h.backend.set(set)
 			h.setMu.Unlock()
+			return
+		}
+		set := h.recomputeLocked(time.Now())
+		idle := len(h.pages) == 0
+		h.mu.Unlock()
+		h.backend.set(set)
+		h.setMu.Unlock()
+		if idle {
+			t.Reset(sweep * watchIdleSweepFactor)
+		} else {
+			t.Reset(sweep)
 		}
 	}
 }
@@ -382,6 +430,10 @@ func (h *watchHub) close() {
 		return
 	}
 	h.closed = true
+	if h.activeCh != nil {
+		close(h.activeCh)
+		h.activeCh = nil
+	}
 	for k, t := range h.timers {
 		t.Stop()
 		delete(h.timers, k)

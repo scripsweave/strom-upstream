@@ -1,9 +1,11 @@
 package fsapi
 
-// Signature poll used by the macOS backend (in-place edits, which kqueue on
-// a folder does not report) and as the whole backend on OSes without
-// inotify/kqueue. A folder's signature hashes the names, sizes, mtimes and
-// modes of its entries.
+// Folder signatures. On macOS they tell the FSEvents edit watcher whether a
+// reported folder really changed (and, in builds without cgo, are polled
+// every 2 s to catch in-place edits, which kqueue on a folder does not
+// report). On OSes without inotify/kqueue the 2 s poll is the whole backend.
+// A folder's signature hashes the names, sizes, mtimes and modes of its
+// entries.
 
 import (
 	"errors"
@@ -26,17 +28,25 @@ type pollSig struct {
 type dirPoller struct {
 	mu         sync.Mutex
 	sigs       map[string]pollSig
-	maxEntries int // 0 = unlimited
+	maxEntries int  // 0 = unlimited
+	onDemand   bool // no own poll: only check (an event source reports changes)
 	emit       func(string)
 	stop       chan struct{}
 	done       chan struct{}
 	closeOnce  sync.Once
 }
 
+// newDirPoller polls every interval; with interval <= 0 it never polls by
+// itself and only compares the folders passed to check.
 func newDirPoller(emit func(string), maxEntries int, interval time.Duration) *dirPoller {
 	p := &dirPoller{sigs: map[string]pollSig{}, maxEntries: maxEntries, emit: emit,
 		stop: make(chan struct{}), done: make(chan struct{})}
-	go p.loop(interval)
+	if interval > 0 {
+		go p.loop(interval)
+	} else {
+		p.onDemand = true
+		close(p.done)
+	}
 	return p
 }
 
@@ -131,12 +141,23 @@ func (p *dirPoller) loop(interval time.Duration) {
 }
 
 func (p *dirPoller) pollOnce() {
+	p.check(p.dirs())
+}
+
+// dirs returns the watched folders.
+func (p *dirPoller) dirs() []string {
 	p.mu.Lock()
+	defer p.mu.Unlock()
 	dirs := make([]string, 0, len(p.sigs))
 	for d := range p.sigs {
 		dirs = append(dirs, d)
 	}
-	p.mu.Unlock()
+	return dirs
+}
+
+// check compares the signatures of dirs (watched ones only) with the stored
+// ones and emits the folders that changed.
+func (p *dirPoller) check(dirs []string) {
 	var changed []string
 	for _, d := range dirs {
 		select {
@@ -157,6 +178,9 @@ func (p *dirPoller) pollOnce() {
 			case !gone && old.gone:
 				changed = append(changed, d)
 			case ok && old.valid && sum != old.sum:
+				changed = append(changed, d)
+			case !ok && !gone && p.onDemand:
+				// too big to compare (or unreadable): trust the event source
 				changed = append(changed, d)
 			}
 			p.sigs[d] = pollSig{sum: sum, valid: ok, gone: gone}
