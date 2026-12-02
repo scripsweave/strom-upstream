@@ -40,7 +40,7 @@ func isUnreadable(err error, reason string) bool {
 // every direct read site refuses a cloud-only file before it opens it or
 // asks a tool to open it
 func TestReadGateEverySiteDataless(t *testing.T) {
-	dir := t.TempDir()
+	dir := filepath.Clean(t.TempDir()) // compared with filepath.Dir below
 	txt := filepath.Join(dir, "a.txt")
 	docx := filepath.Join(dir, "b.docx")
 	pdf := filepath.Join(dir, "c.pdf")

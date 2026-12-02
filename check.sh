@@ -38,7 +38,8 @@ RACE_PKGS="${CHECK_RACE_PKGS:-./internal/mind ./internal/ai ./internal/fsapi}"
 TEST_FLAGS="${CHECK_TEST_FLAGS:-}"
 GO="${GO:-go}"
 PY="python3"; [ -x /usr/bin/python3 ] && [ "$(uname -s)" = "Darwin" ] && PY="/usr/bin/python3"
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/strom-checksh.XXXXXX")" || exit 2
+TMPBASE="${TMPDIR:-/tmp}"; TMPBASE="${TMPBASE%/}" # macOS' TMPDIR ends in "/": no "//" in test paths
+WORK="$(mktemp -d "${TMPBASE:-/tmp}/strom-checksh.XXXXXX")" || exit 2
 trap 'rm -rf "$WORK"' EXIT
 PASS=0; FAIL=0; SKIP=0
 

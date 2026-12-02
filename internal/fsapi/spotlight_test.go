@@ -212,7 +212,7 @@ func TestSpotlightFallbacks(t *testing.T) {
 
 func TestSpotlightTimeout(t *testing.T) {
 	old := mdfindTimeout
-	mdfindTimeout = 300 * time.Millisecond
+	mdfindTimeout = 1500 * time.Millisecond // a shell start under -race can take 300 ms; the fake runs 5 s
 	t.Cleanup(func() { mdfindTimeout = old })
 	f := newFixture(t)
 	f.write("early.txt", "x")

@@ -128,7 +128,7 @@ var t0 = time.Date(2026, 11, 20, 10, 0, 0, 0, time.Local)
 
 func newFix(t *testing.T) *fix {
 	t.Helper()
-	home := t.TempDir()
+	home := filepath.Clean(t.TempDir()) // Mind cleans it; $TMPDIR may hold "//"
 	f := &fix{t: t, home: home, docs: filepath.Join(home, "Documents"), dl: filepath.Join(home, "Downloads"),
 		dir: filepath.Join(t.TempDir(), "mind"), clock: &clock{t: t0}, meta: &fakeMeta{attrs: map[string]FileMeta{}},
 		ops: &fakeOps{trash: t.TempDir()}}
@@ -1540,7 +1540,7 @@ func (errModels) Allowed(string) (bool, bool) { return true, false }
 // ---------------------------------------------------------------- background
 
 func TestWorkerObeysLoadPolicy(t *testing.T) {
-	home := t.TempDir()
+	home := filepath.Clean(t.TempDir()) // Mind cleans it; $TMPDIR may hold "//"
 	docs := filepath.Join(home, "Documents")
 	os.MkdirAll(docs, 0o755)
 	os.WriteFile(filepath.Join(docs, "a.txt"), []byte("a"), 0o644)

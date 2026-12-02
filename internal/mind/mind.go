@@ -175,6 +175,12 @@ func New(opts Options) (*Mind, error) {
 	if opts.Dir == "" {
 		return nil, errors.New("mind: Dir is required")
 	}
+	// paths are compared by prefix: "a//b" or a trailing "/" (a $TMPDIR as
+	// macOS sets it) would never match the cleaned paths they are compared to
+	opts.Dir = filepath.Clean(opts.Dir)
+	if opts.Home != "" {
+		opts.Home = filepath.Clean(opts.Home)
+	}
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
