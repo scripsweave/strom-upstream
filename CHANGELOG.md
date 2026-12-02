@@ -3,7 +3,7 @@
 Strom uses semantic versioning; the build number (`CFBundleVersion`) is the
 commit count of the release. Details: [docs/DESIGN.md](docs/DESIGN.md).
 
-## Unreleased
+## 1.2.0 (beta 1) — Date sorting, dark mode, native look, updates, quieter in the background
 
 * **Sort by date, with folders mixed in.** The toolbar's Sort menu has
   **Keep Folders on Top** (on by default, as before; the same setting as
